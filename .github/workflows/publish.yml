@@ -1,0 +1,42 @@
+# 승인 이슈에 저장소 주인이 "/승인" 댓글을 남기면 @100_1812에 릴스를 게시한다.
+name: 릴스 게시
+on: {issue_comment: {types: [created]}}
+permissions: {contents: write, issues: write}
+concurrency: {group: publish, cancel-in-progress: false}
+jobs:
+  publish:
+    if: >-
+      startsWith(github.event.issue.title, '[승인 대기]') &&
+      startsWith(github.event.comment.body, '/승인') &&
+      github.event.comment.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q -r requirements.txt
+      - name: 게시 (계정 대조·중복 확인·공개 주소 확인 포함)
+        id: pub
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ vars.IG_USER_ID }}
+          IG_EXPECTED_USERNAME: '100_1812'
+        run: |
+          id=$(echo "${{ github.event.issue.title }}" | sed 's/\[승인 대기\] //')
+          python -m autoreels.pipeline publish "$id" | tee result.json
+      - name: 기록 저장
+        if: success()
+        run: |
+          git config user.name "hanbaek-bot" && git config user.email "bot@users.noreply.github.com"
+          git pull -q && git add data && git commit -m "게시 완료 기록" && git push || true
+      - name: 결과 댓글
+        if: always()
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          n=${{ github.event.issue.number }}
+          if [ "${{ steps.pub.outcome }}" = "success" ]; then
+            link=$(python -c "import json;print(json.load(open('result.json'))['published']['permalink'])")
+            gh issue comment $n --body "✅ 실제 게시 완료: $link"
+            gh issue edit $n --remove-label "승인 대기"; gh issue close $n
+          else
+            gh issue comment $n --body "❌ 게시 실패. Actions 로그를 확인하세요: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi

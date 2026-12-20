@@ -1,0 +1,56 @@
+# 2시간마다 새 댓글·DM을 확인해 분류·답변 초안을 만들고 승인 이슈를 갱신한다.
+# 저장소 변수 AUTO_REPLY=1 이면 위치·영업시간·일반 반응 댓글만 자동 답변한다(가격·예약·불만 등은 항상 승인/직원 인계).
+name: 댓글·DM 확인
+on:
+  schedule: [{cron: '30 */2 * * *'}]
+  workflow_dispatch:
+  issue_comment: {types: [created]}
+permissions: {contents: write, issues: write}
+concurrency: {group: engage, cancel-in-progress: false}
+jobs:
+  check:
+    if: github.event_name != 'issue_comment'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q -r requirements.txt
+      - name: 확인
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ vars.IG_USER_ID }}
+          IG_EXPECTED_USERNAME: '100_1812'
+          AUTO_REPLY: ${{ vars.AUTO_REPLY }}
+        run: python -m autoreels.pipeline engage > pending.md && cat pending.md
+      - name: 기록·이슈
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          git config user.name "hanbaek-bot" && git config user.email "bot@users.noreply.github.com"
+          git add data && git commit -qm "댓글·DM 확인" && git push || true
+          if ! grep -q "새 댓글·DM 없음" pending.md; then
+            gh label create "답변 대기" --color 0E8A16 2>/dev/null || true
+            printf '%s\n\n**초안대로 보내려면 `/답변승인` 댓글을 남기세요.** 직원 인계 건은 발송하지 않습니다.' "$(cat pending.md)" > body.md
+            num=$(gh issue list --label "답변 대기" --state open --json number -q '.[0].number')
+            if [ -n "$num" ]; then gh issue edit $num --body-file body.md; else gh issue create --title "[답변 대기] 댓글·DM" --label "답변 대기" --body-file body.md; fi
+          fi
+  send:
+    if: >-
+      github.event_name == 'issue_comment' &&
+      startsWith(github.event.issue.title, '[답변 대기]') &&
+      startsWith(github.event.comment.body, '/답변승인') &&
+      github.event.comment.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q -r requirements.txt
+      - name: 발송
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ vars.IG_USER_ID }}
+          IG_EXPECTED_USERNAME: '100_1812'
+        run: python -c "from autoreels import ig; ig.guard_account()" && python -m autoreels.pipeline send-replies | tee sent.json
+      - env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          git config user.name "hanbaek-bot" && git config user.email "bot@users.noreply.github.com"
+          git add data && git commit -qm "답변 발송 기록" && git push || true
+          gh issue comment ${{ github.event.issue.number }} --body "✅ 발송 완료: $(cat sent.json)"
+          gh issue close ${{ github.event.issue.number }}

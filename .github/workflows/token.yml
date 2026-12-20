@@ -1,0 +1,19 @@
+# 인스타 장기 토큰(60일)을 매월 1일·15일에 갱신해 저장소 비밀값에 다시 저장한다.
+name: 인스타 토큰 갱신
+on:
+  schedule: [{cron: '0 1 1,15 * *'}]
+  workflow_dispatch:
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q -r requirements.txt
+      - name: 갱신
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_ADMIN_PAT }}
+        run: |
+          new=$(python -c "from autoreels import ig; print(ig.refresh_token()['access_token'])")
+          echo "::add-mask::$new"
+          gh secret set IG_ACCESS_TOKEN --body "$new" --repo ${{ github.repository }}

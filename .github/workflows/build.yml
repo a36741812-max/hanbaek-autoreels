@@ -1,0 +1,60 @@
+# 매일 09:10(KST) 대기열의 기획서 1개를 제작하고 승인 요청 이슈를 연다.
+name: 릴스 자동 제작
+on:
+  schedule: [{cron: '10 0 * * *'}]      # UTC 00:10 = KST 09:10
+  workflow_dispatch:
+  push: {paths: ['specs/queue/**.json']}
+permissions: {contents: write, issues: write}
+concurrency: {group: build, cancel-in-progress: false}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: 도구 설치
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-cjk fonts-noto-cjk-extra
+          pip install -q -r requirements.txt
+      - name: 오늘 이미 승인 대기 중인 릴스가 있으면 건너뜀 (하루 1건)
+        id: gate
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          n=$(gh issue list --label "승인 대기" --state open --json number -q 'length' 2>/dev/null || echo 0); n=${n:-0}
+          echo "open=$n" >> $GITHUB_OUTPUT
+      - name: 제작
+        if: steps.gate.outputs.open == '0'
+        id: build
+        env:
+          GOOGLE_TTS_API_KEY: ${{ secrets.GOOGLE_TTS_API_KEY }}
+          TTS_VOICE: ${{ vars.TTS_VOICE }}
+          PAGES_BASE: ${{ vars.PAGES_BASE }}
+        run: |
+          python -m autoreels.pipeline build --next > out.json
+          cat out.json
+          echo "id=$(python -c "import json;print(json.load(open('out.json')).get('id') or '')")" >> $GITHUB_OUTPUT
+      - name: 결과 저장 (Pages로 공개 주소 생성)
+        if: steps.build.outputs.id != ''
+        run: |
+          git config user.name "hanbaek-bot" && git config user.email "bot@users.noreply.github.com"
+          git add -A docs data specs && git commit -m "제작: ${{ steps.build.outputs.id }}" && git push
+      - name: 승인 요청 이슈
+        if: steps.build.outputs.id != ''
+        env: {GH_TOKEN: '${{ github.token }}', PAGES_BASE: '${{ vars.PAGES_BASE }}'}
+        run: |
+          id=${{ steps.build.outputs.id }}; export ID=$id
+          python - <<'PY' > body.md
+          import json,os
+          m=json.load(open(f"data/posts/{os.environ['ID']}.json"))
+          print(f"## 릴스 승인 요청: {m['title']}\n\n▶ 영상: {m['video']}\n\n🖼 썸네일: {m['thumb']}\n\n")
+          print(f"규격 검사: {m['check']} / 나레이션: {m['tts']} / 음량: {m['audio']}\n\n### 게시 문구\n```\n{m['caption']}\n```\n")
+          print("**게시하려면 이 이슈에 `/승인` 이라고 댓글을 남기세요.** 보류는 `/보류` 입니다. 게시 계정: @100_1812")
+          PY
+          gh label create "승인 대기" --color FBCA04 2>/dev/null || true
+          gh issue create --title "[승인 대기] $id" --label "승인 대기" --body-file body.md
+        shell: bash
+        working-directory: .
+      - name: 대기열 비었음 알림
+        if: steps.gate.outputs.open == '0' && steps.build.outputs.id == ''
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: gh issue create --title "기획서 대기열이 비었습니다" --body "specs/queue에 새 기획서가 필요합니다. Claude 일일 운영이 채웁니다." || true
