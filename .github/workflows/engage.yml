@@ -20,7 +20,9 @@ jobs:
           IG_USER_ID: ${{ vars.IG_USER_ID }}
           IG_EXPECTED_USERNAME: '100_1812'
           AUTO_REPLY: ${{ vars.AUTO_REPLY }}
-        run: python -m autoreels.pipeline engage > pending.md && cat pending.md
+        run: |
+          if [ -z "$IG_ACCESS_TOKEN" ] || [ -z "$IG_USER_ID" ]; then echo "설정 대기: IG_ACCESS_TOKEN/IG_USER_ID 없음 — 건너뜀"; echo "새 댓글·DM 없음" > pending.md; exit 0; fi
+          python -m autoreels.pipeline engage > pending.md && cat pending.md
       - name: 기록·이슈
         env: {GH_TOKEN: '${{ github.token }}'}
         run: |

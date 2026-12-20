@@ -30,6 +30,7 @@ jobs:
           TTS_VOICE: ${{ vars.TTS_VOICE }}
           PAGES_BASE: ${{ vars.PAGES_BASE }}
         run: |
+          if [ -z "$PAGES_BASE" ]; then echo "설정 대기: PAGES_BASE 변수 없음 — 공개 주소 없는 영상은 게시할 수 없어 제작을 건너뜀"; echo "id=" >> $GITHUB_OUTPUT; exit 0; fi
           python -m autoreels.pipeline build --next > out.json
           cat out.json
           echo "id=$(python -c "import json;print(json.load(open('out.json')).get('id') or '')")" >> $GITHUB_OUTPUT
